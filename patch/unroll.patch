@@ -1,0 +1,89 @@
+From 0d0a7d0365157665054d6d9a08f42b231c703694 Mon Sep 17 00:00:00 2001
+From: Junfeng Lu <lujunfeng@junfeng.lu>
+Date: Sat, 26 Dec 2026 04:55:10 -0500
+Subject: [PATCH] Unroll: write at most four windings at once, and leave out
+ one that cannot be laid flat
+
+The last step laid as many windings flat at once as the machine has threads,
+which can take far more memory than the rest of the run. A winding without a
+single finite point left after lay_flat ended the run in write_surface.
+---
+ sheetwalk/unroll.py  |  5 ++++-
+ tests/test_unroll.py | 19 +++++++++++++++++--
+ 2 files changed, 21 insertions(+), 3 deletions(-)
+
+diff --git a/sheetwalk/unroll.py b/sheetwalk/unroll.py
+index 4558150..56a14c8 100644
+--- a/sheetwalk/unroll.py
++++ b/sheetwalk/unroll.py
+@@ -36,6 +36,7 @@ PULL = ((6.0, 5.0), (6.0, 3.5), (5.0, 2.5), (4.5, 1.8), (4.0, 1.2))  # reach in
+ THICKEST = 9  # voxels; a thicker run of the prediction is not one sheet
+ ON_SHEET = 2.0  # voxels between surface and sheet at which a point counts as being on it
+ PART, OVER = 48, 10  # rows worked on at once, and how far each part goes beyond on both sides
++AT_ONCE = 4  # windings laid flat and written at once: each needs up to a few GB
+ BEYOND = 200  # voxels along z beyond a part from which rays are read to tell how sure it is
+ EVERY = 3  # of the points in both directions one is written
+ NEAR, FEWEST = 5.0, 0.1  # width in points and share of the points on a sheet around a point, for it to be written
+@@ -187,12 +188,14 @@ def unroll(scroll, folder, z_range=None, windings=None, every=EVERY, log=print):
+         points, signs = points[..., :3], np.nan_to_num(points[..., 3:])
+         level = confidence.percent(signs, step) if signs.size else np.zeros(points.shape[:2])
+         points, level = rigid.lay_flat(points, step, level[..., None], turns(points, scroll.axis, sense))
++        if not np.isfinite(points).any():  # nothing of it could be laid flat
++            return None
+         more = dict(confidence=np.nan_to_num(level[..., 0]).clip(0, 100).round().astype(np.uint8)) if signs.size else {}
+         name = f"w{w:03d}"
+         return write_surface(folder / FOLDER / name, points, f"{scroll.name}_{name}", step, voxel, about, **more)
+ 
+     voxel, about = scroll.facts.get("voxel_size_um"), scan(scroll.facts)
+-    with ThreadPoolExecutor(os.cpu_count()) as pool:
++    with ThreadPoolExecutor(min(os.cpu_count(), AT_ONCE)) as pool:
+         areas = {w: area for w, area in zip(numbers, pool.map(finish, numbers)) if area is not None}
+     log(f"{sum(areas.values()):.0f} cm2 of papyrus")
+     for left in (folder / FOLDER).glob("w[0-9]*") if everything else ():  # by an earlier count
+diff --git a/tests/test_unroll.py b/tests/test_unroll.py
+index f3d4327..e27137d 100644
+--- a/tests/test_unroll.py
++++ b/tests/test_unroll.py
+@@ -4,7 +4,7 @@ import json
+ import shutil
+ import uuid
+ from concurrent.futures import ThreadPoolExecutor
+-from itertools import product
++from itertools import count, product
+ 
+ import numpy as np
+ import pytest
+@@ -13,7 +13,7 @@ from conftest import write_zarr
+ from PIL import Image
+ from scipy.ndimage import map_coordinates
+ 
+-from sheetwalk import cli, contour, field, flatten, layers, patches, reading, unroll, volumes
++from sheetwalk import cli, contour, field, flatten, layers, patches, reading, rigid, unroll, volumes
+ from sheetwalk.inputs import read_surface, scan, write_surface
+ from sheetwalk.kernels import Mask, pack_bricks
+ from sheetwalk.numbering import NONE
+@@ -133,6 +133,21 @@ def test_the_scale_is_that_of_the_level_on_which_the_predictions_were_made():
+     assert scan({}) == {}
+ 
+ 
++def test_a_winding_that_cannot_be_laid_flat_is_left_out(unrolled, tmp_path, monkeypatch):
++    (scroll, out), copy, calls, lay_flat = unrolled, tmp_path / "copy", count(), rigid.lay_flat
++    copy.mkdir()
++    for name in ("winding_inference", "winding_field", "spiral-inputs.json", "umbilicus.json"):
++        (copy / name).symlink_to(out / name)
++
++    def nothing_of_the_first(points, *others):
++        flat, level = lay_flat(points, *others)
++        return (np.full_like(flat, np.nan) if next(calls) == 0 else flat), level
++
++    monkeypatch.setattr(rigid, "lay_flat", nothing_of_the_first)
++    assert unroll.unroll(cli.open_scroll(str(scroll.folder / "paper.json")), copy, windings=(5, 7), log=str) == 2
++    assert len(surfaces(copy)) == 2
++
++
+ def test_a_stopped_run_goes_on_and_gives_the_same(unrolled, tmp_path):
+     scroll, out = unrolled
+     copy = tmp_path / "copy"
+-- 
+2.56.1
+
