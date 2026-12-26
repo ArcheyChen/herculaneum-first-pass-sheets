@@ -45,7 +45,10 @@ class Volume:
         self.where, self.net = where.rstrip("/"), where.startswith("http")
         self.cache = Path(cache) / "_".join(self.where.split("/")[-3:]) if self.net else Path(self.where)
         self.lock, self.kept = threading.Lock(), {}
-        head = json.loads(self._file(".zarray"))
+        head = self._file(".zarray")
+        if head is None:
+            raise SystemExit(f"no zarr array (format 2) at {self.where}: the address must end with the level, as in .../NAME.zarr/0")
+        head = json.loads(head)
         self.shape, self.chunks, self.dtype = head["shape"], np.array(head["chunks"]), np.dtype(head["dtype"])
         self.sep, self.fill = head.get("dimension_separator", "."), head["fill_value"] or 0
         self.codec = numcodecs.get_codec(head["compressor"]) if head["compressor"] else None

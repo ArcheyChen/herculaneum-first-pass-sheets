@@ -56,11 +56,15 @@ Coordinates are voxels of the scan named in the table. As in sheetwalk's own rel
 `repair/sheet_repair.py` needs Python with numpy, scipy, opencv, tifffile, numcodecs (and PyMaxflow for `snap`). It reads CT and prediction directly from the open data server and never looks at ink.
 
 ```sh
-python sheet_repair.py init WINDING SITE --ct URL/0 --prediction URL/0 --rows 551 735 --cols 245 378
-python sheet_repair.py map  SITE map.png                     # where the sheet leaves the predicted sheets
-python sheet_repair.py cut  SITE a.png "900,1230,2100,1230"  # CT cross-section along a line on the sheet
-python sheet_repair.py agree SITE NEW a_points.txt b_points.txt   # apply what two inspectors agree on
-python sheet_repair.py carry SITE NEW --y 1500 --x 700 1700 --length 400  # walk on from a good row by the CT alone
+pip install -r repair/requirements.txt
+D=https://vesuvius-challenge-open-data.s3.us-east-1.amazonaws.com/PHerc0483B
+python repair/sheet_repair.py init PHerc0483B/w060 SITE --rows 250 290 --cols 300 340 \
+    --ct $D/volumes/20251124083638-8.640um-1.2m-116keV-masked.zarr/0 \
+    --prediction $D/representations/predictions/surfaces/20251124083638-surface-20260413222639-surface-m7-L0-th0.2.zarr/0
+python repair/sheet_repair.py map SITE map.png                    # where the sheet leaves the predicted sheets
+python repair/sheet_repair.py cut SITE cut.png "50,350,650,350"   # CT cross-section along a line on the sheet (pixels of the map)
+python repair/sheet_repair.py agree SITE NEW a_points.txt b_points.txt                  # apply what two inspectors agree on
+python repair/sheet_repair.py carry SITE NEW --y 350 --x 100 600 --length 300           # walk on from a good row by the CT alone
 ```
 
 **The procedure.** Two inspectors work separately with `BRIEF.md`. They see only CT cross-sections, follow the sheet outwards from a place they are sure of, and write down corrections as points. Only corrections that both made
